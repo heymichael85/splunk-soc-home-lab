@@ -86,6 +86,8 @@ Invoke-AtomicTest T1053.005 -TestNumbers 1
 
 ![Sysmon event showing the /create command line](screenshots/05-schtasks-create-event.png)
 
+![Saved alert configuration](screenshots/06-alert-settings.png)
+
 
 ![Triggered alert for scheduled task creation](screenshots/07-triggered-alerts.png)
 
