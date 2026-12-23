@@ -109,6 +109,8 @@ crackmapexec smb 192.168.56.20 -u users.txt -p 'Password123!' --continue-on-succ
 **False positives:** a user who forgets their password across several shared-service accounts, or a misconfigured service account. Tuning ideas: raise the account threshold for production (this lab uses `> 2` with only three test accounts; a real environment would use something like `> 5`), exclude known service accounts and IT admin source IPs.
 
 
+![Raw failed logon events](screenshots/08-4625-events.png)
+
 ![Triggered alert for password spray](screenshots/09-password-spray-alert-fired.png)
 
 ## Detection 3: account creation (T1136.001)
