@@ -1,0 +1,4 @@
+# Scheduled Task Persistence (T1053.005)
+# Data source: Sysmon EventCode 1 (Process Create)
+index=sysmon EventCode=1 Image="*\\schtasks.exe" CommandLine="*/create*"
+| table _time host User CommandLine ParentImage

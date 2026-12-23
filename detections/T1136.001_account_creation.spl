@@ -1,0 +1,4 @@
+# Account Creation (T1136.001)
+# Data source: Security EventCode 4720 (User Account Created)
+index=wineventlog EventCode=4720
+| table _time host Account_Name Subject_Account_Name

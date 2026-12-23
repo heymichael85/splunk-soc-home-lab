@@ -1,0 +1,6 @@
+# Credential Dumping from LSASS (T1003.001) - verification search
+# Returned 0 events across all three attack attempts: blocked upstream by
+# Defender real-time protection, AMSI, and LSA Protection (PPL), respectively.
+# Data source: Sysmon EventCode 10 (Process Access)
+index=sysmon EventCode=10 TargetImage="*\\lsass.exe"
+| table _time host SourceImage GrantedAccess CallTrace

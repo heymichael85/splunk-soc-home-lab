@@ -1,0 +1,4 @@
+# Encoded PowerShell Execution (T1059.001)
+# Data source: Sysmon EventCode 1 (Process Create)
+index=sysmon EventCode=1 Image="*\\powershell.exe" CommandLine="*-enc*"
+| table _time host User CommandLine ParentImage

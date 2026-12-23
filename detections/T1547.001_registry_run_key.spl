@@ -1,0 +1,4 @@
+# Registry Run Key Persistence (T1547.001)
+# Data source: Sysmon EventCode 13 (Registry Value Set)
+index=sysmon EventCode=13 TargetObject="*\\Run\\*"
+| table _time host Image TargetObject Details
