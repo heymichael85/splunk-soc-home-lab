@@ -86,7 +86,6 @@ Invoke-AtomicTest T1053.005 -TestNumbers 1
 
 ![Sysmon event showing the /create command line](screenshots/05-schtasks-create-event.png)
 
-![Saved alert configuration](screenshots/06-alert-settings.png)
 
 ![Triggered alert for scheduled task creation](screenshots/07-triggered-alerts.png)
 
@@ -107,7 +106,6 @@ crackmapexec smb 192.168.56.20 -u users.txt -p 'Password123!' --continue-on-succ
 
 **False positives:** a user who forgets their password across several shared-service accounts, or a misconfigured service account. Tuning ideas: raise the account threshold for production (this lab uses `> 2` with only three test accounts; a real environment would use something like `> 5`), exclude known service accounts and IT admin source IPs.
 
-![Raw failed logon events, one per account](screenshots/08-4625-events.png)
 
 ![Triggered alert for password spray](screenshots/09-password-spray-alert-fired.png)
 
