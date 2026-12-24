@@ -1,4 +1,6 @@
 # Registry Run Key Persistence (T1547.001)
 # Data source: Sysmon EventCode 13 (Registry Value Set)
-index=sysmon EventCode=13 TargetObject="*\\Run\\*"
+# Tuned: skips Microsoft Edge's own auto-launch entry only when the program,
+# value name and launched command all match.
+index=sysmon EventCode=13 TargetObject="*\\Run\\*" NOT (Image="C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" TargetObject="*\\CurrentVersion\\Run\\MicrosoftEdgeAutoLaunch_*" Details="*C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe*")
 | table _time host Image TargetObject Details

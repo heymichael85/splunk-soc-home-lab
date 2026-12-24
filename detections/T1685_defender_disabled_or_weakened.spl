@@ -1,0 +1,6 @@
+# Defender Disabled or Weakened (T1685, formerly T1562.001)
+# Data source: Defender Operational log, EventCode 5001 (real-time protection
+# disabled) and 5007 (configuration changed)
+# Tuned: 5007 is limited to protection settings and exclusions.
+index=wineventlog source="*Windows Defender/Operational" (EventCode=5001 OR (EventCode=5007 (Message="*DisableRealtimeMonitoring*" OR Message="*DisableAntiSpyware*" OR Message="*DisableBehaviorMonitoring*" OR Message="*TamperProtection*" OR Message="*\\Exclusions\\*")))
+| table _time host EventCode Message

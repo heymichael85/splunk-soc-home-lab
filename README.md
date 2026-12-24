@@ -29,9 +29,9 @@ All machines run in VMware Workstation on one host. Each VM has a NAT adapter fo
 Logs flow from the Windows VM to Splunk in four steps:
 
 1. **Sysmon** records process creation, network connections and registry changes into the `Microsoft-Windows-Sysmon/Operational` event log.
-2. The **Universal Forwarder** reads the Security, System and Sysmon logs, as defined in `inputs.conf`.
+2. The **Universal Forwarder** reads the Security, System, Sysmon and Microsoft Defender logs, as defined in `inputs.conf`.
 3. It sends them over TCP port 9997 to the Splunk server on the lab network.
-4. Splunk stores them in two indexes: `wineventlog` (Security and System) and `sysmon`.
+4. Splunk stores them in two indexes: `wineventlog` (Security, System and Defender) and `sysmon`.
 
 `inputs.conf` on the forwarder:
 
@@ -48,22 +48,28 @@ disabled = 0
 index = sysmon
 renderXml = true
 disabled = 0
+
+[WinEventLog://Microsoft-Windows-Windows Defender/Operational]
+index = wineventlog
+disabled = 0
 ```
 
 ![Test-NetConnection to port 9997 succeeding](screenshots/03-port-9997-test.png)
 
 ![index=sysmon search returning events](screenshots/04-sysmon-events-in-splunk.png)
 
-## Detections roadmap
+## Detections summary
 
 | Technique | ID | Data source | Detection idea | Status |
 | --- | --- | --- | --- | --- |
 | Scheduled task persistence | T1053.005 | Sysmon EventCode 1 | `schtasks.exe` with `/create` | Done |
 | Password spraying | T1110.003 | Security EventCode 4625 | Many failed logons from one source | Done |
 | Account creation | T1136.001 | Security EventCode 4720 | New local account created | Done |
-| Registry run key persistence | T1547.001 | Sysmon EventCode 13 | Writes to Run keys | Done |
+| Registry run key persistence | T1547.001 | Sysmon EventCode 13 | Writes to Run keys | Done, tuned |
 | PowerShell execution | T1059.001 | Sysmon EventCode 1 | Encoded or hidden PowerShell | Done |
 | Credential dumping | T1003.001 | Sysmon EventCode 10 | Access to `lsass.exe` | Blocked by OS protections before any event was generated (see Detection 6) |
+| Defender disabled or weakened | T1685 | Defender EventCodes 5001, 5007 | Real-time protection off, or a protection setting or exclusion changed | Done |
+| LSA Protection changed | T1685 | Sysmon EventCode 13 | Writes to `RunAsPPL` | Done |
 
 SPL for each detection lives in [`detections/`](detections/).
 
@@ -151,11 +157,17 @@ Invoke-AtomicTest T1547.001 -TestNumbers 1
 
 **Alert settings:** scheduled every 5 minutes, time range last 15 minutes, triggers once when results > 0, severity Medium.
 
-**False positives:** the search returned three events: the simulated attack and two from Microsoft Edge setting itself to launch at login. Legitimate software often uses Run keys this way, so each result needs a check of which process made the change and what it set to run. In production, I would exclude verified entries by their full program path and value name, and prioritize entries that launch from user-writable folders such as `AppData` or `Temp`.
+**False positives:** Microsoft Edge writes its own auto-launch entry to the Run key, and that kept triggering this alert during normal use with no attack running. All three events in a 24-hour check were Edge.
 
-![Registry run key events, including the Edge false positives](screenshots/12-run-key-events.png)
+**Tuning:** the search now skips an event only when the program path, the registry value name and the launched command all match Edge. Excluding anything with "Microsoft" in its path would have been simpler, but an attacker could get past that just by choosing a matching folder name.
+
+**Retest:** I ran the attack again after tuning. The search returned only the `reg.exe` event and skipped an Edge event from the same 15-minute window.
+
+![Registry run key events before tuning, including the Edge false positives](screenshots/12-run-key-events.png)
 
 ![Triggered alert for registry run key persistence](screenshots/13-run-key-alert-fired.png)
+
+![Tuned search returning only the simulated attack](screenshots/26-run-key-tuned.png)
 
 ## Detection 5: encoded PowerShell execution (T1059.001)
 
@@ -220,35 +232,65 @@ A value of `0x2` means LSA Protection is enforced via a UEFI variable, not just 
 
 ![LSA Protection (RunAsPPL = 0x2) confirmed via registry query](screenshots/19-lsa-protection-ppl-registry.png)
 
-## Monitoring the protections themselves (planned)
+## Detection 7: Defender disabled or weakened (T1685)
 
-Detection 6 depends on Defender and LSA Protection staying on, so the next gap to close is alerting when either one is changed. These searches are drafted but not yet tested in the lab.
+Detection 6 depends on Defender and LSA Protection staying on, so Detections 7 and 8 watch the protections themselves. This one fires when Defender's real-time protection is turned off, or when a protection setting or exclusion changes.
 
-| Change to catch | Data source | Event |
-| --- | --- | --- |
-| LSA Protection registry value modified | Sysmon | EventCode 13 on `RunAsPPL` |
-| Defender real-time protection disabled | Defender Operational log | EventCode 5001 |
-| Defender settings changed | Defender Operational log | EventCode 5007 |
+**Attack simulated:** turned real-time protection off for 10 seconds, then added and removed a harmless folder exclusion.
 
-**LSA Protection (SPL):** the Sysmon configuration must include this registry path for the event to be logged.
+```powershell
+Set-MpPreference -DisableRealtimeMonitoring $true
+Start-Sleep 10
+Set-MpPreference -DisableRealtimeMonitoring $false
 
-```spl
-index=sysmon EventCode=13 TargetObject="*\\Control\\Lsa\\RunAsPPL"
-| table _time host Image TargetObject Details
+Add-MpPreference -ExclusionPath "C:\LabTest"
+Start-Sleep 10
+Remove-MpPreference -ExclusionPath "C:\LabTest"
 ```
 
-**Defender:** the forwarder doesn't collect this log yet, so `inputs.conf` needs one more entry:
+**Evidence:** Defender EventCode 5001 recorded real-time protection being disabled. EventCode 5007 recorded the `C:\LabTest` exclusion being added and removed.
 
-```ini
-[WinEventLog://Microsoft-Windows-Windows Defender/Operational]
-index = wineventlog
-disabled = 0
+**Detection:** [`detections/T1685_defender_disabled_or_weakened.spl`](detections/T1685_defender_disabled_or_weakened.spl)
+
+**Alert settings:** scheduled every 5 minutes, time range last 15 minutes, triggers once when results > 0, severity High.
+
+**Result:** the alert fired on its next scheduled run.
+
+**Tuning:** before I changed anything, Defender had already logged 18 EventCode 5007 events in 15 minutes. The ones I reviewed were its own housekeeping, such as `WdConfigHash` and `ServiceStartStates`. Alerting on every 5007 would bury the real signal, so the search keeps only changes to protection settings and exclusions.
+
+**False positives:** administrators adding approved exclusions, or troubleshooting that turns protection off for a short time.
+
+![Defender events reaching Splunk, mostly routine 5007 changes](screenshots/20-defender-events-in-splunk.png)
+
+![EventCode 5001 showing real-time protection disabled](screenshots/21-defender-disabled-event.png)
+
+![EventCode 5007 showing the test exclusion added and removed](screenshots/22-defender-exclusion-event.png)
+
+![Triggered Alerts showing the Defender alert at High severity](screenshots/23-defender-alert-fired.png)
+
+## Detection 8: LSA Protection registry value modified (T1685)
+
+Fires when a process writes to `RunAsPPL`, the registry value that controls LSA Protection.
+
+**Attack simulated:** wrote the existing value (`2`) back to the key, which creates the same type of event without weakening the host.
+
+```powershell
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v RunAsPPL /t REG_DWORD /d 2 /f
 ```
 
-```spl
-index=wineventlog source="*Windows Defender/Operational" EventCode IN (5001, 5007)
-| table _time host EventCode Message
-```
+**Evidence:** Sysmon EventCode 13 shows `reg.exe` writing `DWORD (0x00000002)` to `RunAsPPL`.
+
+**Detection:** [`detections/T1685_lsa_protection_modified.spl`](detections/T1685_lsa_protection_modified.spl)
+
+**Alert settings:** scheduled every 5 minutes, time range last 15 minutes, triggers once when results > 0, severity High.
+
+**Result:** the alert fired on its next scheduled run.
+
+**Limitation:** this catches writes to the value. Deleting the value is a different Sysmon event (EventCode 12), which I haven't tested yet.
+
+![Sysmon EventCode 13 showing the RunAsPPL write](screenshots/24-lsa-runasppl-event.png)
+
+![Triggered Alerts showing the LSA Protection alert at High severity](screenshots/25-lsa-alert-fired.png)
 
 ## Troubleshooting notes
 
@@ -262,7 +304,8 @@ Issues hit while building this, and the fixes:
 - **Kali had no IP on its NAT adapter and `dhclient` wasn't available:** newer Kali uses `dhcpcd`/`nmcli` instead; `sudo dhcpcd eth0` fixed it.
 
 **Next steps:**
-- Collect the Defender Operational log, then test the alerts for disabled protections
+- Extend Detection 8 to catch the `RunAsPPL` value being deleted
+- Reduce repeat alerts: searches run every 5 minutes over a 15-minute window, so one event can trigger up to three times
 - Build a dashboard with one panel per detection
 - Map detections to MITRE ATT&CK in a coverage table
 - Possibly add an Active Directory domain controller and detect Kerberoasting

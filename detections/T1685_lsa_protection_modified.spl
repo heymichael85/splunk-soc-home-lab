@@ -1,0 +1,4 @@
+# LSA Protection Registry Value Modified (T1685, formerly T1562.001)
+# Data source: Sysmon EventCode 13 (Registry Value Set)
+index=sysmon EventCode=13 TargetObject="*\\Control\\Lsa\\RunAsPPL"
+| table _time host Image TargetObject Details
