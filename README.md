@@ -143,13 +143,15 @@ Fires when a process writes to a Run registry key — a common way malware confi
 Invoke-AtomicTest T1547.001 -TestNumbers 1
 ```
 
+**Issue I hit:** after I ran the test, the EventCode 13 events didn't show up in Splunk. The Universal Forwarder wasn't sending the Sysmon log because its service account didn't have permission to read it. Adding `NT SERVICE\SplunkForwarder` to the local Event Log Readers group fixed it, and the events came through. The lesson: when a search returns nothing, confirm the logs are arriving before changing the query.
+
 **Evidence:** Sysmon EventCode 13 (registry value set) shows `reg.exe` writing a value named "Atomic Red Team" under `...CurrentVersion\Run`, pointing to `C:\Path\AtomicRedTeam.exe`.
 
 **Detection:** [`detections/T1547.001_registry_run_key.spl`](detections/T1547.001_registry_run_key.spl)
 
 **Alert settings:** scheduled every 5 minutes, time range last 15 minutes, triggers once when results > 0, severity Medium.
 
-**False positives:** this search also caught two legitimate events from Microsoft Edge registering its auto-launch entry. Left in deliberately — seeing real false positives alongside a true positive is useful for triage practice. A production tuning pass would exclude known-good vendors (e.g. `| where NOT like(Image, "%Microsoft%")`) or alert only on writes from non-standard install paths.
+**False positives:** the search returned three events: the simulated attack and two from Microsoft Edge setting itself to launch at login. Legitimate software often uses Run keys this way, so each result needs a check of which process made the change and what it set to run. In production, I would exclude verified entries by their full program path and value name, and prioritize entries that launch from user-writable folders such as `AppData` or `Temp`.
 
 ![Registry run key events, including the Edge false positives](screenshots/12-run-key-events.png)
 
@@ -218,6 +220,36 @@ A value of `0x2` means LSA Protection is enforced via a UEFI variable, not just 
 
 ![LSA Protection (RunAsPPL = 0x2) confirmed via registry query](screenshots/19-lsa-protection-ppl-registry.png)
 
+## Monitoring the protections themselves (planned)
+
+Detection 6 depends on Defender and LSA Protection staying on, so the next gap to close is alerting when either one is changed. These searches are drafted but not yet tested in the lab.
+
+| Change to catch | Data source | Event |
+| --- | --- | --- |
+| LSA Protection registry value modified | Sysmon | EventCode 13 on `RunAsPPL` |
+| Defender real-time protection disabled | Defender Operational log | EventCode 5001 |
+| Defender settings changed | Defender Operational log | EventCode 5007 |
+
+**LSA Protection (SPL):** the Sysmon configuration must include this registry path for the event to be logged.
+
+```spl
+index=sysmon EventCode=13 TargetObject="*\\Control\\Lsa\\RunAsPPL"
+| table _time host Image TargetObject Details
+```
+
+**Defender:** the forwarder doesn't collect this log yet, so `inputs.conf` needs one more entry:
+
+```ini
+[WinEventLog://Microsoft-Windows-Windows Defender/Operational]
+index = wineventlog
+disabled = 0
+```
+
+```spl
+index=wineventlog source="*Windows Defender/Operational" EventCode IN (5001, 5007)
+| table _time host EventCode Message
+```
+
 ## Troubleshooting notes
 
 Issues hit while building this, and the fixes:
@@ -230,6 +262,7 @@ Issues hit while building this, and the fixes:
 - **Kali had no IP on its NAT adapter and `dhclient` wasn't available:** newer Kali uses `dhcpcd`/`nmcli` instead; `sudo dhcpcd eth0` fixed it.
 
 **Next steps:**
+- Collect the Defender Operational log, then test the alerts for disabled protections
 - Build a dashboard with one panel per detection
 - Map detections to MITRE ATT&CK in a coverage table
 - Possibly add an Active Directory domain controller and detect Kerberoasting
